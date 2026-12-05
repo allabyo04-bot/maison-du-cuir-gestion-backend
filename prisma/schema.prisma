@@ -73,7 +73,11 @@ model Article {
   marqueId    String
   marque      Brand        @relation(fields: [marqueId], references: [id])
   prixVente   Int
-  prixAchat   Int?         // renseigné à la première réception, mis à jour à chaque réception suivante
+  prixAchat   Int?         // toujours en F CFA, renseigné à la première réception, mis à jour à chaque réception suivante ;
+                           // c'est cette valeur (jamais deviseAchat/prixAchatDevise) qui sert au calcul de marge partout
+  deviseAchat String?      // devise dans laquelle l'achat a réellement été fait (ex: "EUR", "USD") — null/absent = F CFA directement
+  prixAchatDevise Int?     // montant saisi dans deviseAchat, avant conversion — purement informatif/historique
+  tauxChange  Float?       // taux utilisé pour convertir prixAchatDevise -> prixAchat (F CFA) au moment de la saisie
   actif       Boolean      @default(true)
   stocks      StockItem[]
   lignes      LigneVente[]
@@ -85,7 +89,44 @@ model Article {
   fournisseurs FournisseurArticle[]
   photos      PhotoArticle[]
   lignesCommandeEnLigne LigneCommandeEnLigne[]
+  caracteristiques ArticleCaracteristique[]
   createdAt   DateTime     @default(now())
+}
+
+// Champ personnalisé que Anaïs peut créer elle-même pour décrire ses articles
+// (ex: "Couleur", "Matière", "Catégorie du site"). Si options est un tableau vide,
+// le champ est un texte libre ; sinon c'est une liste de choix fermée.
+model CaracteristiqueChamp {
+  id        String   @id @default(cuid())
+  nom       String   @unique
+  options   Json     @default("[]") // tableau de chaînes, ex: ["Cuir", "Suède", "Toile"]
+  valeurs   ArticleCaracteristique[]
+  createdAt DateTime @default(now())
+}
+
+model ArticleCaracteristique {
+  id        String   @id @default(cuid())
+  articleId String
+  article   Article  @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  champId   String
+  champ     CaracteristiqueChamp @relation(fields: [champId], references: [id], onDelete: Cascade)
+  valeur    String
+  createdAt DateTime @default(now())
+
+  @@unique([articleId, champId])
+}
+
+// Suivi très léger des clientes du SITE (identifiées par téléphone, pas de vrai compte —
+// voir CommandeEnLigne) : sert uniquement à mémoriser si on les a déjà remerciées après
+// une commande, ou relancées faute d'achat récent, pour que le personnel ne double pas un
+// appel/message déjà fait. Jamais rattaché à la fiche Client (vente en boutique/livraison),
+// qui reste un circuit à part.
+model ClientSite {
+  id                      String    @id @default(cuid())
+  telephone               String    @unique
+  dateMessageRemerciement DateTime?
+  dateMessageRelance      DateTime?
+  createdAt               DateTime  @default(now())
 }
 
 // Commande passée depuis le site e-commerce — toujours en mode invité pour l'instant (pas de

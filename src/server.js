@@ -28,6 +28,8 @@ const journalAuditRoutes = require("./routes/journal-audit");
 const fideliteRoutes = require("./routes/fidelite");
 const fournisseurRoutes = require("./routes/fournisseurs");
 const boutiqueRoutes = require("./routes/boutique");
+const caracteristiqueRoutes = require("./routes/caracteristiques");
+const clientsSiteRoutes = require("./routes/clients-site");
 
 const app = express();
 
@@ -68,6 +70,8 @@ app.use("/api/journal-audit", journalAuditRoutes);
 app.use("/api/fidelite", fideliteRoutes);
 app.use("/api/fournisseurs", fournisseurRoutes);
 app.use("/api/boutique", boutiqueRoutes);
+app.use("/api/caracteristiques", caracteristiqueRoutes);
+app.use("/api/clients-site", clientsSiteRoutes);
 
 // Gestion centralisée des erreurs non prévues
 app.use((err, req, res, next) => {

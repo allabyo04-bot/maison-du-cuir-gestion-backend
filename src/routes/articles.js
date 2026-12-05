@@ -77,7 +77,10 @@ router.get("/mouvements/historique", async (req, res) => {
 
 router.get("/", async (req, res) => {
   const articles = await prisma.article.findMany({
-    include: { marque: true, stocks: true, photos: { orderBy: { ordre: "asc" } } },
+    include: {
+      marque: true, stocks: true, photos: { orderBy: { ordre: "asc" } },
+      caracteristiques: { include: { champ: true } },
+    },
     orderBy: { createdAt: "desc" },
   });
   res.json(articles);
@@ -118,10 +121,35 @@ router.put("/desactiver-tous", requireAdmin, async (req, res) => {
 router.put("/:id", requirePermission("stock"), async (req, res) => {
   const { designation, prixVente, actif } = req.body;
   const avant = await prisma.article.findUnique({ where: { id: req.params.id } });
+  const data = { designation, prixVente: prixVente ? Number(prixVente) : undefined, actif };
+
+  // Prix d'achat (et sa devise d'origine) réservés à l'administratrice : c'est une donnée
+  // de marge, pas une donnée de stock ordinaire.
+  if (req.user?.role?.systeme) {
+    const { prixAchat, deviseAchat, prixAchatDevise, tauxChange } = req.body;
+    if (deviseAchat && deviseAchat.trim()) {
+      const montantDevise = Number(prixAchatDevise);
+      const taux = Number(tauxChange);
+      if (!montantDevise || !taux) {
+        return res.status(400).json({ error: "Montant en devise et taux de change obligatoires si une devise est choisie." });
+      }
+      data.deviseAchat = deviseAchat.trim().toUpperCase();
+      data.prixAchatDevise = Math.round(montantDevise);
+      data.tauxChange = taux;
+      data.prixAchat = Math.round(montantDevise * taux);
+    } else if (prixAchat !== undefined) {
+      // Saisie directe en F CFA, sans devise d'origine
+      data.prixAchat = prixAchat === "" || prixAchat === null ? null : Math.round(Number(prixAchat));
+      data.deviseAchat = null;
+      data.prixAchatDevise = null;
+      data.tauxChange = null;
+    }
+  }
+
   const article = await prisma.article.update({
     where: { id: req.params.id },
-    data: { designation, prixVente: prixVente ? Number(prixVente) : undefined, actif },
-    include: { marque: true, stocks: true },
+    data,
+    include: { marque: true, stocks: true, caracteristiques: { include: { champ: true } } },
   });
   if (avant && prixVente && Number(prixVente) !== avant.prixVente) {
     await consignerAudit({
@@ -130,7 +158,46 @@ router.put("/:id", requirePermission("stock"), async (req, res) => {
       utilisateurId: req.user.id, boutique: req.user.boutique,
     });
   }
+  if (avant && data.prixAchat !== undefined && data.prixAchat !== avant.prixAchat) {
+    await consignerAudit({
+      action: "PRIX_ACHAT_MODIFIE", cible: `Article : ${article.designation} (${article.reference})`,
+      detail: `Prix d'achat : ${avant.prixAchat ?? "non renseigné"} F -> ${data.prixAchat ?? "non renseigné"} F${data.deviseAchat ? ` (${data.prixAchatDevise} ${data.deviseAchat} x ${data.tauxChange})` : ""}`,
+      utilisateurId: req.user.id, boutique: req.user.boutique,
+    });
+  }
   res.json(article);
+});
+
+// PUT /api/articles/:id/caracteristiques — body: { valeurs: { champId: "valeur" } }
+// Enregistre en une fois les valeurs de caractéristiques d'un article (upsert par champ).
+// Un champId absent du body ou avec une valeur vide supprime la valeur existante pour ce champ.
+router.put("/:id/caracteristiques", requirePermission("stock"), async (req, res) => {
+  const { valeurs } = req.body;
+  if (!valeurs || typeof valeurs !== "object") {
+    return res.status(400).json({ error: "Le champ valeurs (objet champId -> valeur) est obligatoire." });
+  }
+  const article = await prisma.article.findUnique({ where: { id: req.params.id } });
+  if (!article) return res.status(404).json({ error: "Article introuvable." });
+
+  for (const [champId, valeur] of Object.entries(valeurs)) {
+    const champ = await prisma.caracteristiqueChamp.findUnique({ where: { id: champId } });
+    if (!champ) continue;
+    const v = (valeur ?? "").toString().trim();
+    if (!v) {
+      await prisma.articleCaracteristique.deleteMany({ where: { articleId: article.id, champId } });
+      continue;
+    }
+    await prisma.articleCaracteristique.upsert({
+      where: { articleId_champId: { articleId: article.id, champId } },
+      update: { valeur: v },
+      create: { articleId: article.id, champId, valeur: v },
+    });
+  }
+  const resultat = await prisma.article.findUnique({
+    where: { id: article.id },
+    include: { marque: true, stocks: true, caracteristiques: { include: { champ: true } } },
+  });
+  res.json(resultat);
 });
 
 router.delete("/:id", requirePermission("stock"), async (req, res) => {
