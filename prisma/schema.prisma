@@ -146,6 +146,13 @@ model CommandeEnLigne {
   statut          String   @default("EnAttente") // EnAttente | Confirmee | Preparee | Livree | Annulee
   total           Int
   notes           String?
+  // Suivi du paiement — purement informatif (aucun paiement en ligne configuré pour l'instant) :
+  // Anaïs encaisse elle-même (Mobile Money, espèces à la livraison...) et pointe ici une fois
+  // reçu, pour garder une trace sans bloquer le traitement de la commande.
+  statutPaiement  String   @default("NonPaye") // NonPaye | Paye
+  modePaiement    String?  // "Mobile Money" | "Espèces à la livraison" | "Virement" | "Autre"
+  referencePaiement String?
+  datePaiement    DateTime?
   lignes          LigneCommandeEnLigne[]
   traiteeParId    String?
   traiteePar      User?    @relation(fields: [traiteeParId], references: [id])

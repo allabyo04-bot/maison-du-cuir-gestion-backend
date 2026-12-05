@@ -219,4 +219,35 @@ router.put("/admin/commandes/:id", requireAuth, requirePermission("ventes"), asy
   res.json(misAJour);
 });
 
+// PUT /api/boutique/admin/commandes/:id/paiement — body: { statutPaiement, modePaiement?, referencePaiement? }
+// Pointage manuel du paiement (pas de paiement en ligne configuré) — purement informatif, ne
+// bloque jamais le traitement de la commande : c'est à Anaïs de décider si elle veut attendre
+// le paiement avant de confirmer/expédier, pas au logiciel de l'imposer.
+router.put("/admin/commandes/:id/paiement", requireAuth, requirePermission("ventes"), async (req, res) => {
+  const { statutPaiement, modePaiement, referencePaiement } = req.body;
+  if (!["NonPaye", "Paye"].includes(statutPaiement)) {
+    return res.status(400).json({ error: "Statut de paiement invalide." });
+  }
+  const commande = await prisma.commandeEnLigne.findUnique({ where: { id: req.params.id } });
+  if (!commande) return res.status(404).json({ error: "Commande introuvable." });
+
+  const misAJour = await prisma.commandeEnLigne.update({
+    where: { id: commande.id },
+    data: {
+      statutPaiement,
+      modePaiement: statutPaiement === "Paye" ? (modePaiement?.trim() || null) : null,
+      referencePaiement: statutPaiement === "Paye" ? (referencePaiement?.trim() || null) : null,
+      datePaiement: statutPaiement === "Paye" ? new Date() : null,
+    },
+    include: { lignes: true, traiteePar: true },
+  });
+
+  await consignerAudit({
+    action: "COMMANDE_EN_LIGNE_PAIEMENT", cible: `Commande ${commande.numero} → ${statutPaiement === "Paye" ? "payée" : "non payée"}`,
+    utilisateurId: req.user.id, boutique: req.user.boutique,
+  });
+
+  res.json(misAJour);
+});
+
 module.exports = router;
